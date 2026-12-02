@@ -12,8 +12,8 @@ android {
         applicationId = "com.livewalls.app"
         minSdk = 36
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
     }
 
     buildFeatures { compose = true }

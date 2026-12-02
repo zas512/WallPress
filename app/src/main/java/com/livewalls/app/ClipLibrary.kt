@@ -71,6 +71,8 @@ internal class ClipLibrary(private val context: Context) {
 
     fun preview() = find(preferences.getString(PENDING, null)) ?: active()
 
+    fun hasStagedClip() = preferences.contains(PENDING)
+
     fun limitLoops() = preferences.getBoolean(LIMIT_LOOPS, true)
 
     fun setLimitLoops(enabled: Boolean) {

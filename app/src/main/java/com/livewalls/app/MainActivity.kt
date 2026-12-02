@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,10 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private val colors = darkColorScheme(
@@ -105,8 +109,12 @@ class MainActivity : ComponentActivity() {
         val importState = rememberLazyGridState()
         val selected = clips.find { it.id == selectedId }
         var activeId by remember { mutableStateOf(library.active().id) }
-        var appliedToLock by remember { mutableStateOf(isOurWallpaper(WallpaperManager.FLAG_LOCK)) }
-        val active = clips.find { appliedToLock && it.id == activeId }
+        var selectedBySystem by remember { mutableStateOf(isOurWallpaper(WallpaperManager.FLAG_LOCK)) }
+        val engineAttached by WakeWallpaperService.lockEngineAttached.collectAsStateWithLifecycle()
+        val appliedToLock = engineAttached
+        val needsReconnect = selectedBySystem && !engineAttached
+        val active = clips.find { (selectedBySystem || engineAttached) && it.id == activeId }
+        var wallpaperIdBeforePicker by rememberSaveable { mutableStateOf<Int?>(null) }
         var editorUri by rememberSaveable { mutableStateOf<Uri?>(null) }
         var editorTitle by rememberSaveable { mutableStateOf("") }
         var editorDuration by rememberSaveable { mutableLongStateOf(0) }
@@ -138,15 +146,33 @@ class MainActivity : ComponentActivity() {
         val systemPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            appliedToLock = isOurWallpaper(WallpaperManager.FLAG_LOCK)
-            if (appliedToLock) {
-                // Some system pickers return CANCELED after applying.
-                library.activate(library.preview())
-                activeId = library.active().id
-                show("Wallpaper set. Lock and wake your phone to try it.")
+            selectedBySystem = isOurWallpaper(WallpaperManager.FLAG_LOCK) ||
+                WakeWallpaperService.lockEngineAttached.value
+            // Some pickers return CANCELED after applying. Check for a system change or the
+            // engine's apply callback before committing a staged clip over an existing selection.
+            val previousId = wallpaperIdBeforePicker
+            wallpaperIdBeforePicker = null
+            val confirmed = result.resultCode == Activity.RESULT_OK || !library.hasStagedClip() ||
+                (previousId != null && lockWallpaperId() != previousId)
+            if (confirmed) {
+                scope.launch {
+                    val ready = withTimeoutOrNull(2_000) {
+                        WakeWallpaperService.lockEngineAttached.first { it }
+                    } == true
+                    selectedBySystem = ready || isOurWallpaper(WallpaperManager.FLAG_LOCK)
+                    if (ready) {
+                        library.activate(library.preview())
+                        activeId = library.active().id
+                        show("Wallpaper set. Lock and wake your phone to try it.")
+                    } else {
+                        library.clearStage()
+                        show(if (selectedBySystem) "The lock screen is disconnected. Tap Reconnect to try again."
+                            else "Lock screen placement is unavailable. Try Save to Gallery.")
+                    }
+                }
             } else {
                 library.clearStage()
-                if (result.resultCode == Activity.RESULT_OK || isOurWallpaper(WallpaperManager.FLAG_SYSTEM)) {
+                if (!selectedBySystem && isOurWallpaper(WallpaperManager.FLAG_SYSTEM)) {
                     show("Lock screen placement is unavailable. Try Save to Gallery.")
                 }
             }
@@ -191,6 +217,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             library.stage(clip)
+            wallpaperIdBeforePicker = lockWallpaperId()
             try {
                 systemPicker.launch(
                     Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
@@ -199,9 +226,11 @@ class MainActivity : ComponentActivity() {
                     )
                 )
             } catch (_: ActivityNotFoundException) {
+                wallpaperIdBeforePicker = null
                 library.clearStage()
                 show("Live wallpaper picker unavailable. Try Save to Gallery.")
             } catch (_: SecurityException) {
+                wallpaperIdBeforePicker = null
                 library.clearStage()
                 show("Wallpaper changes are restricted on this device.")
             }
@@ -224,10 +253,13 @@ class MainActivity : ComponentActivity() {
         }
 
         val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(engineAttached) {
+            if (engineAttached) activeId = library.active().id
+        }
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    appliedToLock = isOurWallpaper(WallpaperManager.FLAG_LOCK)
+                    selectedBySystem = isOurWallpaper(WallpaperManager.FLAG_LOCK)
                     activeId = library.active().id
                 }
             }
@@ -313,7 +345,8 @@ class MainActivity : ComponentActivity() {
                     }
                     selected != null -> WallpaperDetail(
                         clip = selected,
-                        isApplied = selected.id == active?.id,
+                        isApplied = appliedToLock && selected.id == active?.id,
+                        needsReconnect = needsReconnect && selected.id == active?.id,
                         appAlreadyApplied = appliedToLock,
                         busy = busy,
                         onApply = { applyWallpaper(selected) },
@@ -323,6 +356,7 @@ class MainActivity : ComponentActivity() {
                     else -> WallpaperLibrary(
                         clips = clips,
                         active = active,
+                        needsReconnect = needsReconnect,
                         tab = libraryTab,
                         onTab = { libraryTab = it },
                         gridState = if (libraryTab == LibraryTab.COLLECTION) collectionState else importState,
@@ -339,6 +373,10 @@ class MainActivity : ComponentActivity() {
         getSystemService(WallpaperManager::class.java).getWallpaperInfo(which)?.component ==
             ComponentName(this, WakeWallpaperService::class.java)
     }.getOrDefault(false)
+
+    private fun lockWallpaperId(): Int? = runCatching {
+        getSystemService(WallpaperManager::class.java).getWallpaperId(WallpaperManager.FLAG_LOCK)
+    }.getOrNull()
 }
 
 internal fun reportError(error: Throwable) {

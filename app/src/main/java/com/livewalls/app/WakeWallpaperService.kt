@@ -22,6 +22,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class WakeWallpaperService : WallpaperService() {
@@ -73,6 +75,7 @@ class WakeWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            updateLockEngineRegistration(wallpaperFlags)
             setOffsetNotificationsEnabled(false)
             displayId = displayContext?.display?.displayId ?: Display.DEFAULT_DISPLAY
             val screenFilter = IntentFilter().apply {
@@ -107,6 +110,7 @@ class WakeWallpaperService : WallpaperService() {
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
+            updateLockEngineRegistration(wallpaperFlags)
             Log.d(TAG, "visible=$visible preview=$isPreview flags=$wallpaperFlags")
             if (!visible) releasePlayer()
             updatePlayback()
@@ -119,7 +123,12 @@ class WakeWallpaperService : WallpaperService() {
 
         override fun onWallpaperFlagsChanged(which: Int) {
             super.onWallpaperFlagsChanged(which)
+            updateLockEngineRegistration(which)
             updatePlayback()
+        }
+
+        private fun updateLockEngineRegistration(which: Int) {
+            setLockEngineAttached(this, !isPreview && which and WallpaperManager.FLAG_LOCK != 0)
         }
 
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -263,6 +272,7 @@ class WakeWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            setLockEngineAttached(this, false)
             unregisterReceiver(screenReceiver)
             displays.unregisterDisplayListener(this)
             releasePlayer()
@@ -271,6 +281,16 @@ class WakeWallpaperService : WallpaperService() {
     }
 
     companion object {
+        // WallpaperManager reports the saved component even when its engine is disconnected.
+        private val lockEngines = mutableSetOf<Engine>()
+        private val attached = MutableStateFlow(false)
+        internal val lockEngineAttached = attached.asStateFlow()
+
+        private fun setLockEngineAttached(engine: Engine, connected: Boolean) {
+            if (connected) lockEngines.add(engine) else lockEngines.remove(engine)
+            attached.value = lockEngines.isNotEmpty()
+        }
+
         private const val TAG = "LiveWallsWake"
         private const val STARTUP_ALLOWANCE_MS = 2_000L
         private const val WAKE_SETTLE_MS = 650L

@@ -108,6 +108,7 @@ internal enum class LibraryTab(val label: String) {
 internal fun WallpaperLibrary(
     clips: List<WallClip>,
     active: WallClip?,
+    needsReconnect: Boolean,
     tab: LibraryTab,
     onTab: (LibraryTab) -> Unit,
     gridState: LazyGridState,
@@ -142,7 +143,7 @@ internal fun WallpaperLibrary(
             ) {
                 if (tab == LibraryTab.COLLECTION && active != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        ActiveWallpaper(active) { onOpen(active) }
+                        ActiveWallpaper(active, needsReconnect) { onOpen(active) }
                     }
                 }
                 if (tab == LibraryTab.IMPORTS) {
@@ -151,7 +152,10 @@ internal fun WallpaperLibrary(
                     }
                 }
                 items(items, key = { it.id }) { clip ->
-                    WallpaperPoster(clip, isApplied = clip.id == active?.id, onOpen = { onOpen(clip) })
+                    WallpaperPoster(
+                        clip, isApplied = !needsReconnect && clip.id == active?.id,
+                        onOpen = { onOpen(clip) },
+                    )
                 }
             }
         }
@@ -159,7 +163,7 @@ internal fun WallpaperLibrary(
 }
 
 @Composable
-private fun ActiveWallpaper(clip: WallClip, onOpen: () -> Unit) {
+private fun ActiveWallpaper(clip: WallClip, needsReconnect: Boolean, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainer)
@@ -171,7 +175,10 @@ private fun ActiveWallpaper(clip: WallClip, onOpen: () -> Unit) {
         Cover(clip, Modifier.size(38.dp, 49.dp).clip(RoundedCornerShape(7.dp)), sampleSize = 4)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(clip.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("On your lock screen", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (needsReconnect) "Reconnect lock screen" else "On your lock screen",
+                color = colors.primary, style = MaterialTheme.typography.labelMedium,
+            )
         }
         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.padding(end = 5.dp).size(18.dp),
             tint = colors.onSurfaceVariant)
@@ -237,6 +244,7 @@ private fun ImportEntry(isEmpty: Boolean, busy: Boolean, onImport: () -> Unit) {
 internal fun WallpaperDetail(
     clip: WallClip,
     isApplied: Boolean,
+    needsReconnect: Boolean,
     appAlreadyApplied: Boolean,
     busy: Boolean,
     onApply: () -> Unit,
@@ -247,7 +255,9 @@ internal fun WallpaperDetail(
     val colors = MaterialTheme.colorScheme
     val item = remember(clip.id, context) { MediaItem.fromUri(clip.video(context)) }
     var previewRun by remember(clip.id) { mutableIntStateOf(0) }
+    var frameReady by remember(clip.id) { mutableStateOf(false) }
     var showClock by rememberSaveable { mutableStateOf(true) }
+    val loading = previewRun > 0 && !frameReady
 
     BoxWithConstraints(Modifier.widthIn(max = 570.dp).fillMaxSize()) {
         val frameHeight = (maxHeight * .58f).coerceIn(240.dp, 460.dp)
@@ -272,11 +282,17 @@ internal fun WallpaperDetail(
                 ) {
                     DeviceFrame(Modifier.height(frameHeight).aspectRatio(WALLPAPER_ASPECT_RATIO)) {
                         if (previewRun > 0) {
-                            VideoPreview(item, Modifier.fillMaxSize(), autoPlay = true, restart = previewRun) {
-                                previewRun = 0
-                                onPreviewError()
-                            }
-                        } else {
+                            VideoPreview(
+                                item, Modifier.fillMaxSize(), autoPlay = true, restart = previewRun,
+                                onFirstFrame = { frameReady = true },
+                                onFailure = {
+                                    frameReady = false
+                                    previewRun = 0
+                                    onPreviewError()
+                                },
+                            )
+                        }
+                        if (!frameReady) {
                             Cover(clip, Modifier.fillMaxSize())
                         }
                         if (showClock) ClockOverlay(Modifier.align(Alignment.TopCenter))
@@ -288,12 +304,17 @@ internal fun WallpaperDetail(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilledTonalButton(
-                        onClick = { previewRun++ },
+                        onClick = {
+                            frameReady = false
+                            previewRun++
+                        },
+                        enabled = !loading,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp))
+                        if (loading) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Play preview")
+                        Text(if (loading) "Loading preview…" else "Play preview")
                     }
                     FilterChip(
                         selected = showClock,
@@ -325,7 +346,11 @@ internal fun WallpaperDetail(
                         }
                     } else {
                         Button(onClick = onApply, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                            Text(if (appAlreadyApplied) "Use on next wake" else "Set lock screen wallpaper")
+                            Text(when {
+                                needsReconnect -> "Reconnect lock screen"
+                                appAlreadyApplied -> "Use on next wake"
+                                else -> "Set lock screen wallpaper"
+                            })
                         }
                     }
                     TextButton(onClick = onExport, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -429,11 +454,13 @@ internal fun TrimWallpaper(video: GalleryVideo, busy: Boolean, onSave: (String, 
     var previewRun by remember(video.uri) { mutableIntStateOf(0) }
     var previewPlaying by remember(video.uri) { mutableStateOf(false) }
     var previewFailed by remember(video.uri) { mutableStateOf(false) }
+    var frameReady by remember(video.uri) { mutableStateOf(false) }
     var previewItem by remember(video.uri) { mutableStateOf(videoSegment(video.uri, start, length)) }
     val maxStart = (video.durationMs - length).coerceAtLeast(0)
 
     fun preview(play: Boolean) {
         previewFailed = false
+        frameReady = false
         previewPlaying = play
         previewItem = videoSegment(video.uri, start, length)
         previewRun++
@@ -460,7 +487,11 @@ internal fun TrimWallpaper(video: GalleryVideo, busy: Boolean, onSave: (String, 
                         CircularProgressIndicator(Modifier.align(Alignment.Center))
                     } else {
                         VideoPreview(previewItem, Modifier.fillMaxSize(), autoPlay = previewPlaying,
-                            restart = previewRun, onFailure = { previewFailed = true })
+                            restart = previewRun, onFirstFrame = { frameReady = true },
+                            onFailure = { previewFailed = true })
+                        if (!frameReady && !previewFailed) {
+                            CircularProgressIndicator(Modifier.align(Alignment.Center).size(25.dp), strokeWidth = 2.dp)
+                        }
                     }
                 }
             }
@@ -531,10 +562,12 @@ private fun VideoPreview(
     modifier: Modifier,
     autoPlay: Boolean,
     restart: Int,
+    onFirstFrame: () -> Unit,
     onFailure: () -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val reportFrame by rememberUpdatedState(onFirstFrame)
     val reportFailure by rememberUpdatedState(onFailure)
     val player = remember(context) { ExoPlayer.Builder(context).build().apply {
         volume = 0f
@@ -553,6 +586,10 @@ private fun VideoPreview(
             }
         }
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                reportFrame()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 reportError(error)
                 reportFailure()

@@ -25,3 +25,5 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 5. To compare Samsung's built-in wallpaper flow, tap **Save to Gallery** and select the copy under **Movies/Live Walls** in Samsung's wallpaper picker.
 
 Samsung firmware controls whether the picker offers lock-screen placement and when the wallpaper surface becomes available. These behaviors need physical-device testing on the relevant One UI builds. For timing diagnostics, run `adb logcat -s LiveWallsWake LiveWalls` and check the wake, visibility, first frame, and completion messages.
+
+If One UI keeps the wallpaper selected but disconnects it after an app update, open the current wallpaper in Live Walls and tap **Reconnect lock screen**. Confirm the lock-screen placement in the system picker.
