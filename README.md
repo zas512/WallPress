@@ -2,7 +2,7 @@
 
 An offline Android 16 app for short lock-screen video wallpapers. Gallery videos can be trimmed, previewed, and saved to the app's library as silent, center-cropped portrait clips.
 
-Boss Tom and Aurora Tide play once on wake. Crimson Eclipse, Gold Koi, and Midnight Jellyfish play twice and settle on a still frame by default. Turn off **Limit lock screen loops** below the built-in collection to play continuously while the lock screen is awake and visible. Android Power saving limits playback to one pass.
+Boss Tom and Aurora Tide play once on wake. Crimson Eclipse, Gold Koi, and Midnight Jellyfish play twice and settle on a still frame by default. Turn off **Limit lock screen loops** in **Settings** to play continuously while the lock screen is awake and visible. Android Power saving limits playback to one pass.
 
 New clips target the Galaxy S25 Ultra's native portrait resolution of 1440 × 3120. Re-import the original video to replace a clip saved at 1080 × 1920 by an earlier build.
 
@@ -19,8 +19,8 @@ The debug APK is built at `app/build/outputs/apk/debug/app-debug.apk`.
 ## Test on a Galaxy
 
 1. Install the debug APK and open **Live Walls**.
-2. Choose a built-in clip or tap **Gallery** and save a trimmed segment.
-3. Tap **Set lock screen wallpaper** and choose **Lock screen** if the system picker offers it.
+2. Open an artwork in **Collection**, or switch to **My videos** and import and trim a video.
+3. On the preview screen, play the clip and check how it looks with the clock overlay. Tap **Set lock screen wallpaper** and choose **Lock screen** if the system picker offers it.
 4. With Always On Display active, wake the device with the side button. Verify that Boss Tom plays once and settles on a still frame. Switch to a looping wallpaper and verify that it settles after two plays by default. Check that sleep and unlock release the decoder.
 5. To compare Samsung's built-in wallpaper flow, tap **Save to Gallery** and select the copy under **Movies/Live Walls** in Samsung's wallpaper picker.
 
