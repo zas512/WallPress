@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Live Walls</string>
+    <string name="wallpaper_description">A short video that plays when your lock screen wakes.</string>
+    <style name="Theme.LiveWalls" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#111416</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
